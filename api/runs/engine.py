@@ -35,6 +35,7 @@ import httpx
 
 from api.config import get_settings
 from api.environments.substitution import load_substitution_map_with_secret_keys
+from api.runs._attempt_errors import exception_chain, safe_target
 from api.runs._constants import RUN_BUDGET_SECONDS
 from api.runs._metrics import run_duration_seconds, run_request_count, runs_total
 from api.runs._redact import redact_secrets
@@ -519,6 +520,7 @@ async def _execute_request(
     transient = False
     fired = False
     is_timeout = False
+    exc_chain: list[dict[str, Any]] | None = None
     started = time.monotonic()
 
     blocked, reason = is_blocked_host(rendered_url, env_name)
@@ -561,21 +563,25 @@ async def _execute_request(
                     response_body = r.text
             else:
                 response_body = r.text
-        except TimeoutError:
+        except TimeoutError as e:
             # The per-attempt ceiling: a trickling response that never
             # trips httpx's per-chunk read timeout.
             transport_error = "TimeoutError: attempt ceiling"
+            exc_chain = exception_chain(e)
             transient = True
             is_timeout = True
         except _NON_TRANSIENT_TRANSPORT_ERRORS as e:
             transport_error = f"{type(e).__name__}: {e}"
+            exc_chain = exception_chain(e)
         except httpx.TransportError as e:
             # All four timeout classes, network, protocol and proxy errors.
             transport_error = f"{type(e).__name__}: {e}".rstrip(": ")
+            exc_chain = exception_chain(e)
             transient = True
             is_timeout = isinstance(e, httpx.TimeoutException)
         except Exception as e:  # noqa: BLE001
             transport_error = f"{type(e).__name__}: {e}"
+            exc_chain = exception_chain(e)
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
 
@@ -640,6 +646,9 @@ async def _execute_request(
         "substitution_missed": substitution_missed,
         "evaluations": eval_results,
         "_error_suffix": error_suffix,
+        # For the per-attempt record; popped by the caller before the result
+        # is persisted.
+        "_exc_chain": exc_chain,
     }
     return result, response_body, transient, fired
 
@@ -837,12 +846,16 @@ async def execute_run(run_id: UUID) -> None:
 
             subs: dict[str, str] = {}
             secret_values: set[str] = set()
+            # What an attempt record's target may be rendered from: neither a
+            # stored secret nor (dropped below) a captured value.
+            plain_vars: dict[str, str] = {}
             if row["environment_id"] is not None:
                 merged, secret_keys = await load_substitution_map_with_secret_keys(
                     conn, row["environment_id"]
                 )
                 subs = dict(merged)
                 secret_values = {merged[k] for k in secret_keys if merged.get(k)}
+                plain_vars = {k: v for k, v in merged.items() if k not in secret_keys}
             # Run builtins: merged after environment variables (a reserved
             # name is rejected at every write path, so nothing is
             # overridden in practice) and before captures.
@@ -945,6 +958,7 @@ async def execute_run(run_id: UUID) -> None:
                     "timeout_ms": timeout_ms,
                 }
                 attempts = 0
+                attempt_errors: list[dict[str, Any]] = []
                 while True:
                     attempts += 1
                     result_dict, raw_response_body, transient, fired = await _execute_request(
@@ -956,6 +970,16 @@ async def execute_run(run_id: UUID) -> None:
                         timeout_s,
                         timeout_ms,
                     )
+                    exc_chain = result_dict.pop("_exc_chain", None)
+                    if exc_chain is not None:
+                        # Every failed attempt is kept, not only the final one,
+                        # so a re-fired flake still shows its first error.
+                        attempt_errors.append({
+                            "attempt": attempts,
+                            "chain": exc_chain,
+                            "elapsed_ms": result_dict["latency_ms"],
+                            "target": safe_target(req_row["url"], plain_vars, secret_values),
+                        })
                     passed_now = _result_passed(result_dict)
                     retryable = (not passed_now) and (
                         transient
@@ -975,11 +999,14 @@ async def execute_run(run_id: UUID) -> None:
                         continue
                     break
                 result_dict["attempts"] = attempts if fired else 0
+                result_dict["attempt_errors"] = attempt_errors
                 # Redact-then-bound pass over everything persisted.
                 _redact_result_in_place(result_dict, secret_values)
                 # Captures come from the raw body so values chain forward;
                 # only their keys are persisted.
                 captured = _apply_captures(raw_response_body, capture_spec, subs)
+                for name in captured:
+                    plain_vars.pop(name, None)
                 result_dict["captured"] = sorted(captured.keys())
                 result_dict["passed"] = _result_passed(result_dict)
                 typed_results.append(RunRequestResult.model_validate(result_dict))
