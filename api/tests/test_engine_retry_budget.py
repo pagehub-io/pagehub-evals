@@ -278,3 +278,127 @@ async def test_failing_non_transient_status_is_not_retried() -> None:
         assert ev["status"] == "failed", f"{bad}: status={ev['status']}"
         assert ev["evidence"]["requests"][0]["attempts"] == 1, f"{bad}: attempts"
         assert len(script.calls) == 1, f"{bad}: calls={len(script.calls)}"
+
+
+# ---------- per-attempt error evidence (pagehub-io/pagehub#372) ----------
+
+
+@pytest.mark.asyncio
+async def test_silent_refire_keeps_every_attempt_error() -> None:
+    """Two transport errors then a pass: the run passes (verdict unchanged),
+    but the evidence keeps BOTH failed attempts, not only the final one."""
+    rid = uuid4()
+    script = _Script([httpx.ReadTimeout("slow one"), httpx.ConnectError("refused two"), (200, {})])
+    conn = await _run([_item(rid=rid, timeout_ms=1500)], [_eval(rid)], script, _TRANSIENT_BASE_DELAY_MS=1)
+    ev = _evidence(conn)
+    r = ev["evidence"]["requests"][0]
+    assert ev["status"] == "passed" and r["attempts"] == 3
+    assert r["transport_error"] is None
+    assert [(a["attempt"], a["error_class"], a["message"]) for a in r["attempt_errors"]] == [
+        (1, "ReadTimeout", "slow one"),
+        (2, "ConnectError", "refused two"),
+    ]
+    for a in r["attempt_errors"]:
+        assert isinstance(a["elapsed_ms"], int) and a["elapsed_ms"] >= 0
+        assert a["url"] == "http://target.test/x"
+
+
+@pytest.mark.asyncio
+async def test_exhausted_attempts_keep_all_four_errors_and_last_matches_final() -> None:
+    rid = uuid4()
+    script = _Script([httpx.ReadTimeout("slow")] * 4)
+    conn = await _run([_item(rid=rid, timeout_ms=1500)], [_eval(rid)], script, _TRANSIENT_BASE_DELAY_MS=1)
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert [a["attempt"] for a in r["attempt_errors"]] == [1, 2, 3, 4]
+    assert all(a["error_class"] == "ReadTimeout" for a in r["attempt_errors"])
+    # The final transport_error is still the last attempt's, byte for byte.
+    assert r["transport_error"] == "ReadTimeout: slow (timeout_ms=1500)"
+
+
+@pytest.mark.asyncio
+async def test_attempt_ceiling_error_is_recorded_per_attempt() -> None:
+    rid = uuid4()
+
+    async def never_finishes():
+        await asyncio.sleep(5)
+
+    script = _Script([never_finishes] * 2 + [(200, {})])
+    conn = await _run(
+        [_item(rid=rid, timeout_ms=100)], [_eval(rid)], script,
+        _TRANSIENT_BASE_DELAY_MS=1, _ATTEMPT_CEILING_EXTRA_SECONDS=0.02,
+    )
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert r["attempts"] == 3
+    assert [(a["attempt"], a["error_class"], a["message"]) for a in r["attempt_errors"]] == [
+        (1, "TimeoutError", "attempt ceiling"),
+        (2, "TimeoutError", "attempt ceiling"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_non_transient_transport_error_recorded_once() -> None:
+    rid = uuid4()
+    script = _Script([httpx.LocalProtocolError("Illegal header value b' lead'"), (200, {})])
+    conn = await _run([_item(rid=rid)], [_eval(rid)], script, _TRANSIENT_BASE_DELAY_MS=1)
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert r["attempts"] == 1
+    assert [(a["attempt"], a["error_class"]) for a in r["attempt_errors"]] == [(1, "LocalProtocolError")]
+
+
+@pytest.mark.asyncio
+async def test_status_retry_is_not_a_transport_error_record() -> None:
+    """A 503 re-fire is retried, but it is not a transport error: no entry."""
+    rid = uuid4()
+    script = _Script([(503, {}), (200, {})])
+    conn = await _run([_item(rid=rid)], [_eval(rid)], script, _TRANSIENT_BASE_DELAY_MS=1)
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert r["attempts"] == 2 and r["attempt_errors"] == []
+
+
+@pytest.mark.asyncio
+async def test_blocked_item_records_no_attempt_errors() -> None:
+    """A header the sanitiser drops never fires, so there is no attempt to record."""
+    rid = uuid4()
+    item = _item(rid=rid) | {"headers": {"X-Bad": "a\nb"}}
+    conn = await _run([item], [_eval(rid)], None, _TRANSIENT_BASE_DELAY_MS=1)
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert r["attempts"] == 0 and r["attempt_errors"] == []
+
+
+@pytest.mark.asyncio
+async def test_unrendered_url_fired_attempt_is_recorded() -> None:
+    rid = uuid4()
+    conn = await _run([_item(rid=rid, url="{{BASE_URL}}/x")], [_eval(rid)], None, _TRANSIENT_BASE_DELAY_MS=1)
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert [(a["attempt"], a["error_class"]) for a in r["attempt_errors"]] == [(1, "UnsupportedProtocol")]
+
+
+@pytest.mark.asyncio
+async def test_attempt_error_url_drops_query_string_and_fragment() -> None:
+    rid = uuid4()
+    url = "http://target.test/x?token=QSECRET123&id=7#frag"
+    script = _Script([httpx.ReadTimeout("slow"), (200, {})])
+    conn = await _run([_item(rid=rid, url=url, timeout_ms=1500)], [_eval(rid)], script, _TRANSIENT_BASE_DELAY_MS=1)
+    r = _evidence(conn)["evidence"]["requests"][0]
+    assert r["attempt_errors"][0]["url"] == "http://target.test/x"
+    # Only the attempt records are checked: the pre-existing top-level ``url``
+    # field is unchanged by this work and keeps its query string.
+    assert "QSECRET123" not in json.dumps(r["attempt_errors"]) and "frag" not in json.dumps(r["attempt_errors"])
+
+
+@pytest.mark.asyncio
+async def test_attempt_error_message_is_redacted_and_bounded() -> None:
+    rid = uuid4()
+    long_msg = "boom " + ("y" * 2000)
+    script = _Script([httpx.ReadTimeout(long_msg), (200, {})])
+    conn = await _run([_item(rid=rid, timeout_ms=1500)], [_eval(rid)], script, _TRANSIENT_BASE_DELAY_MS=1)
+    msg = _evidence(conn)["evidence"]["requests"][0]["attempt_errors"][0]["message"]
+    assert len(msg) <= 500 and msg.startswith("boom ")
+
+
+def test_attempt_errors_default_empty_for_old_evidence() -> None:
+    ev = RunEvidence.model_validate({"requests": [{
+        "request_id": str(uuid4()), "request_name": "r", "method": "GET", "url": "http://x",
+        "response_status": 200, "latency_ms": 1, "passed": True,
+    }]})
+    assert ev.requests[0].attempt_errors == []

@@ -466,6 +466,16 @@ def _truncate_body_excerpt(body: Any) -> Any:
     return body
 
 
+def _url_without_query(url: str) -> str:
+    """The target for an attempt record: no userinfo, query string or fragment."""
+    base = url.split("#", 1)[0].split("?", 1)[0]
+    scheme, sep, rest = base.partition("://")
+    if sep:
+        authority, slash, path = rest.partition("/")
+        base = f"{scheme}{sep}{authority.rpartition('@')[2]}{slash}{path}"
+    return base
+
+
 # ---------- per-request execution ----------
 
 
@@ -519,6 +529,8 @@ async def _execute_request(
     transient = False
     fired = False
     is_timeout = False
+    exc_class: str | None = None
+    exc_message: str | None = None
     started = time.monotonic()
 
     blocked, reason = is_blocked_host(rendered_url, env_name)
@@ -565,17 +577,21 @@ async def _execute_request(
             # The per-attempt ceiling: a trickling response that never
             # trips httpx's per-chunk read timeout.
             transport_error = "TimeoutError: attempt ceiling"
+            exc_class, exc_message = "TimeoutError", "attempt ceiling"
             transient = True
             is_timeout = True
         except _NON_TRANSIENT_TRANSPORT_ERRORS as e:
             transport_error = f"{type(e).__name__}: {e}"
+            exc_class, exc_message = type(e).__name__, str(e)
         except httpx.TransportError as e:
             # All four timeout classes, network, protocol and proxy errors.
             transport_error = f"{type(e).__name__}: {e}".rstrip(": ")
+            exc_class, exc_message = type(e).__name__, str(e)
             transient = True
             is_timeout = isinstance(e, httpx.TimeoutException)
         except Exception as e:  # noqa: BLE001
             transport_error = f"{type(e).__name__}: {e}"
+            exc_class, exc_message = type(e).__name__, str(e)
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
 
@@ -640,6 +656,10 @@ async def _execute_request(
         "substitution_missed": substitution_missed,
         "evaluations": eval_results,
         "_error_suffix": error_suffix,
+        # Raw exception identity for the per-attempt record; popped by the
+        # caller before the result is persisted.
+        "_exc_class": exc_class,
+        "_exc_message": exc_message,
     }
     return result, response_body, transient, fired
 
@@ -685,6 +705,9 @@ def _redact_result_in_place(result: dict[str, Any], secret_values: set[str]) -> 
         )
         if result.get("transport_error") is not None:
             result["transport_error"] = redact_secrets(secret_values, result["transport_error"])
+        for ae in result.get("attempt_errors", []):
+            ae["url"] = redact_secrets(secret_values, ae["url"])
+            ae["message"] = redact_secrets(secret_values, ae["message"])
         for ev in result.get("evaluations", []):
             if isinstance(ev.get("detail"), dict):
                 ev["detail"] = redact_secrets(secret_values, ev["detail"])
@@ -696,6 +719,8 @@ def _redact_result_in_place(result: dict[str, Any], secret_values: set[str]) -> 
     if result.get("transport_error") is not None:
         base = result["transport_error"][: max(0, _TRANSPORT_ERROR_MAX_CHARS - len(suffix))]
         result["transport_error"] = base + suffix
+    for ae in result.get("attempt_errors", []):
+        ae["message"] = ae["message"][:_TRANSPORT_ERROR_MAX_CHARS]
     for ev in result.get("evaluations", []):
         detail = ev.get("detail")
         if ev.get("kind") in ("json_path_contains", "json_path_not_contains", "json_path_neq") and isinstance(detail, dict):
@@ -945,6 +970,7 @@ async def execute_run(run_id: UUID) -> None:
                     "timeout_ms": timeout_ms,
                 }
                 attempts = 0
+                attempt_errors: list[dict[str, Any]] = []
                 while True:
                     attempts += 1
                     result_dict, raw_response_body, transient, fired = await _execute_request(
@@ -956,6 +982,18 @@ async def execute_run(run_id: UUID) -> None:
                         timeout_s,
                         timeout_ms,
                     )
+                    exc_class = result_dict.pop("_exc_class", None)
+                    exc_message = result_dict.pop("_exc_message", None)
+                    if fired and exc_class is not None:
+                        # Every failed attempt is kept, not only the final one,
+                        # so a re-fired flake still shows its first error.
+                        attempt_errors.append({
+                            "attempt": attempts,
+                            "error_class": exc_class,
+                            "message": exc_message or "",
+                            "elapsed_ms": result_dict["latency_ms"],
+                            "url": _url_without_query(result_dict["url"]),
+                        })
                     passed_now = _result_passed(result_dict)
                     retryable = (not passed_now) and (
                         transient
@@ -975,6 +1013,7 @@ async def execute_run(run_id: UUID) -> None:
                         continue
                     break
                 result_dict["attempts"] = attempts if fired else 0
+                result_dict["attempt_errors"] = attempt_errors
                 # Redact-then-bound pass over everything persisted.
                 _redact_result_in_place(result_dict, secret_values)
                 # Captures come from the raw body so values chain forward;

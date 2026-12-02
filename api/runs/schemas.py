@@ -51,6 +51,21 @@ class RunEvaluationResult(BaseModel):
     error: str | None = None
 
 
+class RunAttemptError(BaseModel):
+    """One transport error from one fired attempt of a request.
+
+    Kept for every failed attempt, including attempts the engine re-fired
+    and then passed on, so a flake leaves its error behind. ``url`` is the
+    target without its query string or fragment; no headers or bodies.
+    """
+
+    attempt: int = Field(ge=1)
+    error_class: str
+    message: str
+    elapsed_ms: int = Field(ge=0)
+    url: str
+
+
 class RunRequestResult(BaseModel):
     request_id: UUID
     request_name: str
@@ -72,6 +87,10 @@ class RunRequestResult(BaseModel):
     # Defaults to 1 so evidence persisted before this field existed still
     # validates on read.
     attempts: int = Field(default=1, ge=0)
+    # One entry per fired attempt that raised a transport error, in attempt
+    # order. Empty when no attempt failed at transport level. The final
+    # ``transport_error`` above is still the last attempt's.
+    attempt_errors: list[RunAttemptError] = Field(default_factory=list)
 
 
 class RunEvidence(BaseModel):
