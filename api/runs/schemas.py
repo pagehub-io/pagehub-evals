@@ -75,6 +75,16 @@ class RunAttemptError(BaseModel):
     target: str
 
 
+class RunPollResult(BaseModel):
+    """Telemetry for a request step executed with ``poll_until``."""
+
+    polls: int = Field(ge=0)
+    elapsed_ms: int = Field(ge=0)
+    terminal_reached: bool
+    timed_out: bool = False
+    last_value: Any = None
+
+
 class RunRequestResult(BaseModel):
     request_id: UUID
     request_name: str
@@ -100,6 +110,9 @@ class RunRequestResult(BaseModel):
     # order. Empty when no attempt failed at transport level. The final
     # ``transport_error`` above is still the last attempt's.
     attempt_errors: list[RunAttemptError] = Field(default_factory=list)
+    # Present when the request step ran with ``poll_until``; None for
+    # single-shot requests (backward compatible with pre-existing evidence).
+    poll: RunPollResult | None = None
 
 
 class RunEvidence(BaseModel):

@@ -37,6 +37,6 @@ async def record_event(
         actor_id,
         kind,
         target_kind,
-        target_id if isinstance(target_id, (UUID, type(None))) else UUID(str(target_id)),
+        target_id if isinstance(target_id, UUID | None) else UUID(str(target_id)),
         json.dumps(payload or {}),
     )

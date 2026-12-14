@@ -27,6 +27,10 @@ CAPABILITIES: tuple[str, ...] = (
     # GET /v1/collections takes limit, cursor, name and owner=me
     # (specs/collections-list-paging.md).
     "collections_list_filters",
+    # Async polling on requests + vendor-neutral DeviceRun contract
+    # (specs/device-run-contract.md).
+    "poll_until",
+    "device_run_contract",
 )
 
 

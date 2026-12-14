@@ -52,6 +52,14 @@ export type RunEvaluationResult = {
   error: string | null;
 };
 
+export type RunPollResult = {
+  polls: number;
+  elapsed_ms: number;
+  terminal_reached: boolean;
+  timed_out?: boolean;
+  last_value?: unknown;
+};
+
 export type RunRequestResult = {
   request_id: string;
   request_name: string;
@@ -66,6 +74,8 @@ export type RunRequestResult = {
   captured: string[];
   evaluations: RunEvaluationResult[];
   passed: boolean;
+  attempts?: number;
+  poll?: RunPollResult | null;
 };
 
 export type RunEvidence = {

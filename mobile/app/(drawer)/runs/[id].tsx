@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { DeviceRunCard, PollBadge, parseDeviceRunPayload } from '@/components/runs';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
   ApiError,
@@ -20,7 +21,7 @@ import {
 } from '@/services/api';
 
 const POLL_INTERVAL_MS = 2000;
-const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
+const MAX_POLL_DURATION_MS = 25 * 60 * 1000;
 const MAX_CONSECUTIVE_POLL_FAILURES = 3;
 
 type DetailState =
@@ -273,6 +274,7 @@ function RequestCard({ req }: { req: RunRequestResult }) {
     ? '✓'
     : '✕';
   const statusColor = statusChipColor(theme, req.response_status);
+  const deviceRun = parseDeviceRunPayload(req.response_body_excerpt);
 
   return (
     <View style={styles.requestCard}>
@@ -298,6 +300,8 @@ function RequestCard({ req }: { req: RunRequestResult }) {
           <Text style={styles.latency}>{req.latency_ms}ms</Text>
         </View>
       )}
+      {req.poll ? <PollBadge poll={req.poll} /> : null}
+      {deviceRun ? <DeviceRunCard deviceRun={deviceRun} /> : null}
       {req.captured.length > 0 && (
         <Text style={styles.captured}>captured: {req.captured.join(', ')}</Text>
       )}
@@ -356,6 +360,12 @@ function formatEvalDetail(ev: RunEvaluationResult): string {
       // rather than gating on string.
       if (d.missing) return `${String(d.path)}: missing`;
       return `${String(d.path)} (${String(d.observed_type)}) contains ${JSON.stringify(d.needle)}: ${String(d.found)}`;
+    case 'json_path_not_contains':
+      if (d.missing) return `${String(d.path)}: missing`;
+      return `${String(d.path)} (${String(d.observed_type)}) excludes ${JSON.stringify(d.needle)}: ${String(!d.found)}`;
+    case 'json_path_neq':
+      if (d.missing) return `${String(d.path)}: missing`;
+      return `${String(d.path)}: expected != ${JSON.stringify(d.expected)}, got ${JSON.stringify(d.observed)}`;
     case 'json_path_cmp':
       // `cmp` coerces both operands with float(), so a numeric string or bool
       // compares; only a non-coercible value is `uncomparable`.

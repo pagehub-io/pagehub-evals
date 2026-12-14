@@ -30,6 +30,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from api.evaluations.schemas import _CONFIG_VALIDATORS, EvaluationKind
+from api.requests.poll_until import PollUntilConfig
 from api.requests.schemas import TIMEOUT_MS_MAX, TIMEOUT_MS_MIN, _validate_capture_dict
 from api.runs._constants import COLLECTION_ITEM_CAP
 from api.shared.jsonpath import check_reserved_names
@@ -81,6 +82,7 @@ class FixtureRequest(BaseModel):
     # Absent or null means the engine default. Exports emit the key only
     # when set, so bundles without it round-trip byte-identically.
     timeout_ms: StrictInt | None = Field(default=None, ge=TIMEOUT_MS_MIN, le=TIMEOUT_MS_MAX)
+    poll_until: PollUntilConfig | None = None
     evaluations: list[FixtureEvaluation] = Field(
         default_factory=list, max_length=_MAX_EVALUATIONS_PER_REQUEST
     )
@@ -247,10 +249,12 @@ def normalize_for_roundtrip(bundle: dict) -> dict:
 
     requests = [_strip(r) for r in src.get("requests", [])]
     for r in requests:
-        # An explicit request-level ``timeout_ms: null`` means the same as an
-        # absent key (engine default); exports omit it, so treat both alike.
+        # An explicit request-level ``timeout_ms: null`` or ``poll_until: null``
+        # means the same as an absent key; exports omit them, so treat both alike.
         if isinstance(r, dict) and r.get("timeout_ms", 0) is None:
             del r["timeout_ms"]
+        if isinstance(r, dict) and r.get("poll_until", 0) is None:
+            del r["poll_until"]
         if isinstance(r, dict) and isinstance(r.get("evaluations"), list):
             r["evaluations"] = sorted(
                 r["evaluations"],

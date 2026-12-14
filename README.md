@@ -64,6 +64,12 @@ For UI checks, [pagehub-browser](https://github.com/pagehub-io/pagehub-browser)
 exposes Chromium actions as HTTP requests. Capture the session ID from
 `POST /v1/sessions`, reuse it for the actions and delete the session at the end.
 
+For real mobile Device Farm checks, the [open DeviceRun contract](specs/device-run-contract.md)
+follows the same decoupled HTTP bridge pattern (`POST /v1/device-runs` ->
+`GET /v1/device-runs/{id}` with async `poll_until` grading). See
+[example-device-run.json](fixtures/example-device-run.json) and the reference
+[AWS Device Farm driver](drivers/aws-device-farm/README.md).
+
 ## Contributing
 
 **Database tests truncate tables.** Set `DATABASE_URL` to a disposable test

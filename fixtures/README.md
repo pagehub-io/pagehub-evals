@@ -166,6 +166,15 @@ the request's own captures; a leftover `{{X}}` is reported in the request's
   timeout is per phase (connect capped at 10 s, then read/write per chunk),
   not a total; each attempt additionally has a hard ceiling of
   `timeout_ms + 10 s` so a trickling response cannot hold a run.
+- **`poll_until`** (optional per request) turns a step into an async polling
+  loop for long-running external jobs such as 5-20 minute mobile Device Farm
+  runs (`specs/device-run-contract.md`, `fixtures/example-device-run.json`).
+  Configure a JSONPath-lite `path` plus one terminal predicate
+  (`terminal_values`, `pending_values`, or `exists: true`), `timeout_ms`
+  (100..3,600,000, default 1,200,000), `interval_ms`, `max_interval_ms`,
+  `backoff_factor`, and optional `max_polls`. Evaluations and captures run on
+  the final terminal response; poll timeout sets `transport_error` so a step
+  never vacuously passes.
 - **Transient retry.** Every attempt is fired and evaluated; it is re-fired
   only when it is not passing and the cause is a transport error (timeouts
   included) or a 429/502/503/504, up to 4 attempts with 250 ms exponential

@@ -38,6 +38,9 @@ def _row_to_response(row) -> RequestResponse:
         capture_raw = {}
     if isinstance(capture_raw, str):
         capture_raw = json.loads(capture_raw)
+    poll_raw = row["poll_until"] if "poll_until" in row.keys() else None
+    if isinstance(poll_raw, str):
+        poll_raw = json.loads(poll_raw)
     return RequestResponse(
         id=row["id"],
         name=row["name"],
@@ -47,6 +50,7 @@ def _row_to_response(row) -> RequestResponse:
         body=body,
         capture=capture_raw,
         timeout_ms=row["timeout_ms"],
+        poll_until=poll_raw,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -60,9 +64,9 @@ async def create_request(
     try:
         row = await auth.db.fetchrow(
             """
-            INSERT INTO requests (owner_user_id, name, method, url, headers, body, capture, timeout_ms)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8)
-            RETURNING id, name, method, url, headers, body, capture, timeout_ms, created_at, updated_at
+            INSERT INTO requests (owner_user_id, name, method, url, headers, body, capture, timeout_ms, poll_until)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9::jsonb)
+            RETURNING id, name, method, url, headers, body, capture, timeout_ms, poll_until, created_at, updated_at
             """,
             auth.actor_id,
             body.name,
@@ -72,6 +76,9 @@ async def create_request(
             json.dumps(body.body) if body.body is not None else None,
             json.dumps(body.capture),
             body.timeout_ms,
+            json.dumps(body.poll_until.model_dump(mode="json", exclude_none=True))
+            if body.poll_until is not None
+            else None,
         )
     except asyncpg.UniqueViolationError as e:
         raise HTTPException(
@@ -96,7 +103,7 @@ async def list_requests(
 ) -> RequestListResponse:
     rows = await auth.db.fetch(
         """
-        SELECT id, name, method, url, headers, body, capture, timeout_ms, created_at, updated_at
+        SELECT id, name, method, url, headers, body, capture, timeout_ms, poll_until, created_at, updated_at
         FROM requests
         ORDER BY created_at DESC
         LIMIT 500
@@ -112,7 +119,7 @@ async def get_request(
 ) -> RequestResponse:
     row = await auth.db.fetchrow(
         """
-        SELECT id, name, method, url, headers, body, capture, timeout_ms, created_at, updated_at
+        SELECT id, name, method, url, headers, body, capture, timeout_ms, poll_until, created_at, updated_at
         FROM requests
         WHERE id = $1
         """,

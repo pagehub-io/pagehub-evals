@@ -1,0 +1,131 @@
+{
+  "collections": [
+    {
+      "description": "Reference DeviceRun workflow using the open Device Farm HTTP bridge contract and async poll_until grading.",
+      "items": [
+        "device-run-01-schedule",
+        "device-run-02-poll-and-grade"
+      ],
+      "name": "example-device-run"
+    }
+  ],
+  "environments": [
+    {
+      "name": "device-farm-local",
+      "secrets": {},
+      "variables": {
+        "APP_REF": "s3://example-builds/app-1.0.0.apk",
+        "APP_VERSION": "1.0.0",
+        "DEVICE_FARM_URL": "http://localhost:4020",
+        "DEVICE_POOL": "top-android-devices",
+        "PLATFORM": "android",
+        "SUITE_REF": "s3://example-builds/smoke-tests.zip"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "app_ref": "{{APP_REF}}",
+        "app_version": "{{APP_VERSION}}",
+        "device_pool": "{{DEVICE_POOL}}",
+        "metadata": {
+          "run_id": "{{RUN_ID}}"
+        },
+        "platform": "{{PLATFORM}}",
+        "suite_ref": "{{SUITE_REF}}",
+        "timeout_minutes": 20
+      },
+      "capture": {
+        "DEVICE_RUN_ID": "$.id"
+      },
+      "evaluations": [
+        {
+          "config": {
+            "expected": 201
+          },
+          "kind": "status_eq",
+          "name": "device-run-created-201"
+        },
+        {
+          "config": {
+            "path": "$.id"
+          },
+          "kind": "json_path_exists",
+          "name": "device-run-id-present"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "POST",
+      "name": "device-run-01-schedule",
+      "url": "{{DEVICE_FARM_URL}}/v1/device-runs"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "device-run-status-200"
+        },
+        {
+          "config": {
+            "expected": "passed",
+            "path": "$.status"
+          },
+          "kind": "json_path_eq",
+          "name": "device-run-passed"
+        },
+        {
+          "config": {
+            "path": "$.crashes[0]"
+          },
+          "kind": "json_path_not_exists",
+          "name": "device-run-zero-crashes"
+        },
+        {
+          "config": {
+            "path": "$.checks[?(@.status=='failed')]"
+          },
+          "kind": "json_path_not_exists",
+          "name": "device-run-no-failed-checks"
+        },
+        {
+          "config": {
+            "expected": 25,
+            "op": "lte",
+            "path": "$.metered_minutes"
+          },
+          "kind": "json_path_cmp",
+          "name": "device-run-within-minute-budget"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "device-run-02-poll-and-grade",
+      "poll_until": {
+        "backoff_factor": 1.5,
+        "interval_ms": 5000,
+        "max_interval_ms": 30000,
+        "path": "$.status",
+        "terminal_values": [
+          "passed",
+          "failed",
+          "errored",
+          "stopped",
+          "cancelled"
+        ],
+        "timeout_ms": 1200000
+      },
+      "url": "{{DEVICE_FARM_URL}}/v1/device-runs/{{DEVICE_RUN_ID}}"
+    }
+  ],
+  "version": 1
+}
