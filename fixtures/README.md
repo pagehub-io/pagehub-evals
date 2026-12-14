@@ -149,10 +149,11 @@ HTML of a 502 page.
 | `json_path_not_exists` | `{path}` | path does not resolve | `{path, missing, observed_type}` |
 | `json_path_contains` | `{path, needle}` | path resolves and `needle` occurs in it — a string searched directly, a non-string rendered with Python `str()` first (exactly the platform's `expected in str(actual)`, so it works on e.g. a `$.roles` array); empty `needle` fails | `{path, needle, needle_raw, missing, found, observed_type, observed}` (observed bounded to 1,000 chars) |
 | `json_path_cmp` | `{path, op, expected}`, `op` in `gt gte lt lte`, numeric `expected` | path resolves to a JSON number (booleans excluded) and the comparison holds | `{path, op, expected, missing, observed_type, observed}` |
+| `json_path_regex` | `{path, pattern}` | path resolves to a JSON string and `re.search(pattern, observed)` matches (missing path, non-string value, empty rendered pattern, or invalid regex fail closed) | `{path, pattern, pattern_raw, missing, matched, observed_type, observed}` (observed bounded to 1,000 chars) |
 
 `observed_type` uses JSON names: `object`, `array`, `string`, `number`,
 `boolean`, `null`. Config substitution renders only `expected` (when a
-string) and `needle`, never `path`, using the substitution map as of before
+string), `needle`, and `pattern`, never `path`, using the substitution map as of before
 the request's own captures; a leftover `{{X}}` is reported in the request's
 `substitution_missed`.
 

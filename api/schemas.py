@@ -18,6 +18,7 @@ CAPABILITIES: tuple[str, ...] = (
     "kinds:json_path_not_contains",
     "kinds:json_path_cmp",
     "kinds:json_path_neq",
+    "kinds:json_path_regex",
     "request_timeout_ms",
     "run_id_builtin",
     "config_substitution",

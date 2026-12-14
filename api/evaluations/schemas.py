@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from enum import Enum
 from typing import Any, Literal
@@ -28,6 +29,7 @@ class EvaluationKind(str, Enum):
     JSON_PATH_NOT_CONTAINS = "json_path_not_contains"
     JSON_PATH_CMP = "json_path_cmp"
     JSON_PATH_NEQ = "json_path_neq"
+    JSON_PATH_REGEX = "json_path_regex"
 
 
 # Per-kind config schemas. Used to validate `config` strictly at write
@@ -134,6 +136,22 @@ class JsonPathNeqConfig(_StrictPathConfig):
         return v
 
 
+class JsonPathRegexConfig(_StrictPathConfig):
+    # Strict path (rejects ""/"$"/"$." — always pathed). Pattern is compiled at
+    # write time so an invalid regex is rejected with 422 rather than failing at
+    # run time.
+    pattern: StrictStr = Field(..., min_length=1, max_length=512)
+
+    @field_validator("pattern")
+    @classmethod
+    def _valid_regex(cls, v: str) -> str:
+        try:
+            re.compile(v)
+        except re.error as exc:
+            raise ValueError(f"invalid regex pattern: {exc}") from exc
+        return v
+
+
 _CONFIG_VALIDATORS: dict[EvaluationKind, type[BaseModel]] = {
     EvaluationKind.STATUS_EQ: StatusEqConfig,
     EvaluationKind.JSON_PATH_EQ: JsonPathEqConfig,
@@ -145,6 +163,7 @@ _CONFIG_VALIDATORS: dict[EvaluationKind, type[BaseModel]] = {
     EvaluationKind.JSON_PATH_NOT_CONTAINS: JsonPathNotContainsConfig,
     EvaluationKind.JSON_PATH_CMP: JsonPathCmpConfig,
     EvaluationKind.JSON_PATH_NEQ: JsonPathNeqConfig,
+    EvaluationKind.JSON_PATH_REGEX: JsonPathRegexConfig,
 }
 
 

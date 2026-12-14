@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from api.environments.schemas import CreateEnvironmentRequest, UpdateEnvironmentRequest
 from api.evaluations.schemas import CreateEvaluationRequest
-from api.fixtures.schemas import FixtureEnvironment, FixtureRequest
+from api.fixtures.schemas import FixtureEnvironment, FixtureEvaluation, FixtureRequest
 from api.requests.schemas import CreateRequestRequest
 from api.runs import engine as engine_mod
 from api.runs.engine import _KINDS, _MISSING, _redact_result_in_place, _render_config, _resolve_path
@@ -457,3 +457,163 @@ def test_collection_item_cap_admits_role_screenshots() -> None:
     # Guard against an accidental lowering below that floor.
     from api.runs._constants import COLLECTION_ITEM_CAP
     assert COLLECTION_ITEM_CAP >= 170
+
+
+# ---------- regex kind: json_path_regex ----------
+
+
+def test_regex_match_and_non_match() -> None:
+    # Anchored full match
+    ok, d = _run(
+        "json_path_regex",
+        {"path": "$.handle", "pattern": "^[a-z0-9_]{3,24}$"},
+        body={"handle": "alice_42"},
+    )
+    assert ok is True
+    assert d["matched"] is True
+    assert d["missing"] is False
+    assert d["observed_type"] == "string"
+    assert d["observed"] == "alice_42"
+    assert d["pattern"] == "^[a-z0-9_]{3,24}$"
+    assert d["pattern_raw"] == "^[a-z0-9_]{3,24}$"
+
+    # Unanchored search matches substring (re.search, not re.match)
+    ok, d = _run("json_path_regex", {"path": "$.text", "pattern": r"wor\w+"})
+    assert ok is True and d["matched"] is True and d["observed"] == "hello world"
+
+    # Non-match fails cleanly
+    ok, d = _run(
+        "json_path_regex",
+        {"path": "$.handle", "pattern": "^[a-z0-9_]{3,24}$"},
+        body={"handle": "Bad Handle!"},
+    )
+    assert ok is False
+    assert d["matched"] is False
+    assert d["missing"] is False
+    assert d["observed"] == "Bad Handle!"
+
+
+def test_regex_missing_path_fails_closed() -> None:
+    ok, d = _run("json_path_regex", {"path": "$.absent", "pattern": ".*"})
+    assert ok is False
+    assert d["missing"] is True
+    assert d["matched"] is False
+    assert d["observed_type"] is None
+    assert d["observed"] is None
+
+
+@pytest.mark.parametrize(
+    "path,expected_type",
+    [
+        ("$.count", "number"),
+        ("$.ratio", "number"),
+        ("$.flag", "boolean"),
+        ("$.nothing", "null"),
+        ("$.items", "array"),
+        ("$.obj", "object"),
+    ],
+)
+def test_regex_non_string_value_fails_closed(path: str, expected_type: str) -> None:
+    # Even a wildcard regex must fail closed on non-string JSON values.
+    ok, d = _run("json_path_regex", {"path": path, "pattern": ".*"})
+    assert ok is False
+    assert d["missing"] is False
+    assert d["matched"] is False
+    assert d["not_string"] is True
+    assert d["observed_type"] == expected_type
+    assert d["observed"] is None
+
+
+def test_regex_runtime_invalid_or_empty_pattern_fails_closed() -> None:
+    # Invalid regex at runtime (e.g. from template expansion) fails closed.
+    ok, d = _run("json_path_regex", {"path": "$.text", "pattern": "[unclosed"})
+    assert ok is False
+    assert d["matched"] is False
+    assert "invalid_pattern" in d and d["invalid_pattern"]
+    assert d["observed"] == "hello world"
+
+    # Empty rendered pattern fails closed (must not match vacuously).
+    ok, d = _run("json_path_regex", {"path": "$.text", "pattern": ""})
+    assert ok is False
+    assert d["matched"] is False
+    assert d.get("empty_pattern") is True
+
+
+def test_regex_render_config_substitutes_pattern() -> None:
+    subs = {"PREFIX": "user", "RUN_ID": "abc123"}
+    cfg, missed = _render_config(
+        "json_path_regex",
+        {"path": "$.{{PREFIX}}", "pattern": "^{{PREFIX}}_{{RUN_ID}}$"},
+        subs,
+    )
+    assert cfg["path"] == "$.{{PREFIX}}"  # never rendered
+    assert cfg["pattern"] == "^user_abc123$"
+    assert cfg["pattern_raw"] == "^{{PREFIX}}_{{RUN_ID}}$"
+    assert missed == []
+
+    ok, d = _run("json_path_regex", cfg, body={"{{PREFIX}}": "user_abc123"})
+    assert ok is True and d["pattern_raw"] == "^{{PREFIX}}_{{RUN_ID}}$"
+
+    # Unresolved placeholder reported in missed
+    cfg2, missed2 = _render_config(
+        "json_path_regex",
+        {"path": "$.text", "pattern": "^{{NOPE}}$"},
+        subs,
+    )
+    assert cfg2["pattern"] == "^{{NOPE}}$" and missed2 == ["NOPE"]
+
+
+def test_regex_detail_observed_redacted_and_bounded() -> None:
+    secret = "s3cr3t_tok"
+    r = _result(
+        evaluations=[
+            {"kind": "json_path_regex", "detail": {"observed": "a" * 2000 + secret}},
+        ]
+    )
+    _redact_result_in_place(r, {secret})
+    obs = r["evaluations"][0]["detail"]["observed"]
+    assert len(obs) <= 1000 and secret not in obs
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},                                                    # missing path & pattern
+        {"path": "$.text"},                                    # missing pattern
+        {"pattern": "^[a-z]+$"},                               # missing path
+        {"path": "", "pattern": "^[a-z]+$"},                   # raw path rejected (strict)
+        {"path": "$", "pattern": "^[a-z]+$"},                  # bare $ rejected
+        {"path": "$.", "pattern": "^[a-z]+$"},                 # $. rejected
+        {"path": "$.a[]", "pattern": "^[a-z]+$"},              # invalid JSONPath
+        {"path": "a.b", "pattern": "^[a-z]+$"},                # missing $ prefix
+        {"path": "$.text", "pattern": ""},                     # empty pattern
+        {"path": "$.text", "pattern": 123},                    # non-str pattern
+        {"path": "$.text", "pattern": None},                   # null pattern
+        {"path": "$.text", "pattern": "a" * 513},              # exceeds max_length=512
+        {"path": "$.text", "pattern": "[unclosed"},            # invalid regex
+        {"path": "$.text", "pattern": "(unclosed"},            # invalid regex
+        {"path": "$.text", "pattern": "*bad"},                 # invalid regex
+        {"path": "$.text", "pattern": "^[a-z]+$", "extra": 1},  # extra field forbidden
+    ],
+)
+def test_regex_configs_rejected(config: dict) -> None:
+    with pytest.raises(ValidationError):
+        CreateEvaluationRequest(name="e", kind="json_path_regex", config=config)
+    with pytest.raises(ValidationError):
+        FixtureEvaluation(name="e", kind="json_path_regex", config=config)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"path": "$.text", "pattern": "^[a-z0-9_]{3,24}$"},
+        {"path": "$.items[0].slug", "pattern": r"^[a-z]+-\d+$"},
+        {"path": "$.text", "pattern": "^{{PREFIX}}_[0-9]+$"},
+        {"path": "$.text", "pattern": "a" * 512},
+    ],
+)
+def test_regex_configs_accepted(config: dict) -> None:
+    ev = CreateEvaluationRequest(name="e", kind="json_path_regex", config=config)
+    assert ev.config == config  # stored verbatim
+    fev = FixtureEvaluation(name="e", kind="json_path_regex", config=config)
+    assert fev.config == config
