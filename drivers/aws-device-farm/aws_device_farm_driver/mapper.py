@@ -34,23 +34,54 @@ _CRASH_SIGNAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DEVICE_FARM_RUN_ARN_RE = re.compile(
+    r"^arn:aws:devicefarm:(?P<region>[a-z0-9-]+):(?P<account>\d{12}):run:"
+    r"(?P<project_id>[A-Za-z0-9._-]+)/(?P<run_id>[A-Za-z0-9._-]+)$"
+)
+_DEVICE_FARM_PROJECT_ARN_RE = re.compile(
+    r"^arn:aws:devicefarm:(?P<region>[a-z0-9-]+):(?P<account>\d{12}):project:"
+    r"(?P<project_id>[A-Za-z0-9._-]+)$"
+)
+
 
 def encode_run_arn(arn: str) -> str:
     """Encode an AWS Device Farm run ARN into a URL-safe opaque id."""
     return base64.urlsafe_b64encode(arn.encode("utf-8")).rstrip(b"=").decode("ascii")
 
 
-def decode_run_arn(run_id: str) -> str:
-    """Decode an encoded run id back into an AWS ARN."""
+def decode_run_arn(run_id: str, *, expected_project_arn: str | None = None) -> str:
+    """Decode and validate an encoded run id as an AWS Device Farm run ARN.
+
+    When ``expected_project_arn`` is provided, the decoded run ARN must belong
+    to the same AWS region, account, and Device Farm project. Error messages
+    never echo untrusted raw input or decoded bytes.
+    """
+    if not isinstance(run_id, str) or not run_id or len(run_id) > 1024:
+        raise ValueError("invalid device run id")
     if run_id.startswith("arn:aws:devicefarm:"):
-        return run_id
-    padded = run_id + "=" * (-len(run_id) % 4)
-    try:
-        decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
-        raise ValueError(f"invalid device run id: {run_id!r}") from exc
-    if not decoded.startswith("arn:"):
-        raise ValueError(f"decoded run id is not an AWS ARN: {decoded!r}")
+        decoded = run_id
+    else:
+        padded = run_id + "=" * (-len(run_id) % 4)
+        try:
+            decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+            raise ValueError("invalid device run id") from exc
+
+    run_match = _DEVICE_FARM_RUN_ARN_RE.fullmatch(decoded)
+    if not run_match:
+        raise ValueError("device run id is not a valid AWS Device Farm run ARN")
+
+    if expected_project_arn is not None:
+        proj_match = _DEVICE_FARM_PROJECT_ARN_RE.fullmatch(expected_project_arn)
+        if not proj_match:
+            raise ValueError("configured AWS Device Farm project ARN is invalid")
+        if (
+            run_match.group("region") != proj_match.group("region")
+            or run_match.group("account") != proj_match.group("account")
+            or run_match.group("project_id") != proj_match.group("project_id")
+        ):
+            raise ValueError("device run ARN does not belong to the configured project")
+
     return decoded
 
 

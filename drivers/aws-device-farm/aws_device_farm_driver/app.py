@@ -77,7 +77,7 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.get(
-        "/v1/device-runs/{run_id}",
+        "/v1/device-runs/{run_id:path}",
         response_model=DeviceRunResponse,
         dependencies=[Depends(_require_driver_key)],
     )
@@ -92,7 +92,7 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.delete(
-        "/v1/device-runs/{run_id}",
+        "/v1/device-runs/{run_id:path}",
         response_model=DeviceRunResponse,
         dependencies=[Depends(_require_driver_key)],
     )

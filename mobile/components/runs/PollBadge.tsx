@@ -12,6 +12,17 @@ function formatElapsed(ms: number): string {
   return `${mins}m ${secs}s`;
 }
 
+function formatLastValue(value: unknown): string {
+  if (typeof value === 'object' && value !== null) {
+    try {
+      return JSON.stringify(value) ?? String(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
 export function PollBadge({ poll }: { poll: RunPollResult }) {
   const { theme } = useTheme();
   const stateLabel = poll.terminal_reached
@@ -31,7 +42,7 @@ export function PollBadge({ poll }: { poll: RunPollResult }) {
         poll_until: {poll.polls} poll{poll.polls === 1 ? '' : 's'} · {formatElapsed(poll.elapsed_ms)}{' '}
         · {stateLabel}
         {poll.last_value !== undefined && poll.last_value !== null
-          ? ` (${String(poll.last_value)})`
+          ? ` (${formatLastValue(poll.last_value)})`
           : ''}
       </Text>
     </View>

@@ -193,6 +193,95 @@ async def test_poll_until_wall_clock_timeout() -> None:
     assert "timeout_ms=100" in r["transport_error"]
 
 
+@pytest.mark.asyncio
+async def test_poll_until_exhausted_503_cannot_vacuously_pass_json_path_not_exists() -> None:
+    rid = uuid4()
+    script = _Script([(503, {"error": "unavailable"})] * 4)
+    poll_cfg = {
+        "path": "$.status",
+        "terminal_values": ["passed", "failed"],
+        "interval_ms": 10,
+        "timeout_ms": 5000,
+    }
+    evals = [_eval(rid, "json_path_not_exists", {"path": "$.crashes[0]"})]
+    conn = await _run(
+        [_poll_item(poll_cfg, rid=rid)],
+        evals,
+        script,
+        _TRANSIENT_MAX_ATTEMPTS=4,
+        _TRANSIENT_BASE_DELAY_MS=1,
+    )
+    ev = _evidence(conn)
+    assert ev["status"] == "error" and ev["verdict"] == "error"
+    r = ev["evidence"]["requests"][0]
+    assert r["passed"] is False
+    assert r["transport_error"] is not None
+    assert "503" in r["transport_error"]
+    assert r["attempts"] == 4
+    assert r["poll"]["terminal_reached"] is False
+    assert r["poll"]["timed_out"] is False
+
+
+@pytest.mark.asyncio
+async def test_poll_until_transient_503_budget_and_timeout_sets_timed_out_and_error() -> None:
+    rid_budget = uuid4()
+
+    async def slow_503() -> httpx.Response:
+        await asyncio.sleep(0.05)
+        return httpx.Response(503, json={"error": "unavailable"})
+
+    poll_cfg = {
+        "path": "$.status",
+        "terminal_values": ["passed"],
+        "interval_ms": 10,
+        "timeout_ms": 5000,
+    }
+    evals_budget = [_eval(rid_budget, "json_path_not_exists", {"path": "$.crashes[0]"})]
+    conn_budget = await _run(
+        [_poll_item(poll_cfg, rid=rid_budget)],
+        evals_budget,
+        _Script([slow_503] * 4),
+        RUN_BUDGET_SECONDS=0.02,
+        _TRANSIENT_MAX_ATTEMPTS=4,
+        _TRANSIENT_BASE_DELAY_MS=1,
+    )
+    ev_budget = _evidence(conn_budget)
+    assert ev_budget["status"] == "error" and ev_budget["verdict"] == "error"
+    r_budget = ev_budget["evidence"]["requests"][0]
+    assert r_budget["passed"] is False
+    assert r_budget["transport_error"] and r_budget["transport_error"].startswith("poll_until timeout:")
+    assert r_budget["poll"]["timed_out"] is True
+
+    # Also test poll wall-clock deadline expiring during transient 503 retries
+    rid_deadline = uuid4()
+
+    async def slow_503_deadline() -> httpx.Response:
+        await asyncio.sleep(0.06)
+        return httpx.Response(503, json={"error": "unavailable"})
+
+    poll_cfg_short = {
+        "path": "$.status",
+        "terminal_values": ["passed"],
+        "interval_ms": 10,
+        "timeout_ms": 100,
+    }
+    evals_deadline = [_eval(rid_deadline, "json_path_not_exists", {"path": "$.crashes[0]"})]
+    conn_deadline = await _run(
+        [_poll_item(poll_cfg_short, rid=rid_deadline)],
+        evals_deadline,
+        _Script([slow_503_deadline] * 4),
+        _TRANSIENT_MAX_ATTEMPTS=4,
+        _TRANSIENT_BASE_DELAY_MS=1,
+    )
+    ev_deadline = _evidence(conn_deadline)
+    assert ev_deadline["status"] == "error" and ev_deadline["verdict"] == "error"
+    r_deadline = ev_deadline["evidence"]["requests"][0]
+    assert r_deadline["passed"] is False
+    assert r_deadline["transport_error"] and r_deadline["transport_error"].startswith("poll_until timeout:")
+    assert r_deadline["poll"]["timed_out"] is True
+    assert r_deadline["attempts"] < 4
+
+
 def test_fixture_roundtrip_normalization_and_example_device_run() -> None:
     raw = json.loads(Path("fixtures/example-device-run.json").read_text())
     bundle = FixtureBundle.model_validate(raw)

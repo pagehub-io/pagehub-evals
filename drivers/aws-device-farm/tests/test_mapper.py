@@ -13,6 +13,7 @@ from aws_device_farm_driver.mapper import (
 )
 from aws_device_farm_driver.models import DeviceCheckStatus, DevicePlatform, DeviceRunStatus
 
+SAMPLE_PROJECT_ARN = "arn:aws:devicefarm:us-west-2:123456789012:project:proj-1"
 SAMPLE_ARN = "arn:aws:devicefarm:us-west-2:123456789012:run:proj-1/run-42"
 
 
@@ -21,11 +22,23 @@ def test_arn_roundtrip_is_url_safe() -> None:
     assert "/" not in encoded and ":" not in encoded
     assert decode_run_arn(encoded) == SAMPLE_ARN
     assert decode_run_arn(SAMPLE_ARN) == SAMPLE_ARN
+    assert decode_run_arn(encoded, expected_project_arn=SAMPLE_PROJECT_ARN) == SAMPLE_ARN
 
 
-def test_decode_rejects_malformed_id() -> None:
-    with pytest.raises(ValueError):
-        decode_run_arn("not-an-arn-token")
+def test_decode_rejects_malformed_and_out_of_scope_ids_without_echoing() -> None:
+    with pytest.raises(ValueError) as exc_bad:
+        decode_run_arn("not-an-arn-token-SECRET")
+    assert "SECRET" not in str(exc_bad.value)
+
+    non_df = encode_run_arn("arn:aws:iam::123456789012:role/SECRET-admin")
+    with pytest.raises(ValueError) as exc_non_df:
+        decode_run_arn(non_df, expected_project_arn=SAMPLE_PROJECT_ARN)
+    assert "SECRET" not in str(exc_non_df.value)
+
+    other_proj = encode_run_arn("arn:aws:devicefarm:us-west-2:123456789012:run:other-SECRET/run-1")
+    with pytest.raises(ValueError) as exc_proj:
+        decode_run_arn(other_proj, expected_project_arn=SAMPLE_PROJECT_ARN)
+    assert "SECRET" not in str(exc_proj.value)
 
 
 @pytest.mark.parametrize(

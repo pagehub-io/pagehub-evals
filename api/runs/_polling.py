@@ -88,10 +88,11 @@ async def execute_poll_until(
         if is_transient:
             consecutive_transient += 1
             remaining = deadline - time.monotonic()
+            over_budget = budget_exceeded()
             if (
                 consecutive_transient < transient_max_attempts
                 and remaining > 0
-                and not budget_exceeded()
+                and not over_budget
             ):
                 delay = min(
                     transient_base_delay_ms / 1000.0 * (2 ** (consecutive_transient - 1)),
@@ -99,8 +100,29 @@ async def execute_poll_until(
                 )
                 await asyncio.sleep(delay)
                 continue
+            timed_out = remaining <= 0 or over_budget
+            if result_dict["transport_error"] is None:
+                if over_budget:
+                    result_dict["transport_error"] = (
+                        f"poll_until timeout: run budget exceeded after {attempts} attempt(s) "
+                        f"(last HTTP {status})"
+                    )
+                elif remaining <= 0:
+                    result_dict["transport_error"] = (
+                        f"poll_until timeout: terminal state not reached after {attempts} "
+                        f"attempt(s) (timeout_ms={poll_cfg.timeout_ms}, last HTTP {status})"
+                    )
+                else:
+                    result_dict["transport_error"] = (
+                        f"poll_until aborted: consecutive transient HTTP {status} "
+                        f"({consecutive_transient}/{transient_max_attempts})"
+                    )
             result_dict["poll"] = _poll_meta(
-                polls, poll_started, terminal_reached=False, last_value=last_observed
+                polls,
+                poll_started,
+                terminal_reached=False,
+                timed_out=timed_out,
+                last_value=last_observed,
             )
             return result_dict, raw_body, attempts, attempt_errors, fired_any
 
