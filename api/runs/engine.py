@@ -398,6 +398,42 @@ def _eval_json_path_neq(_status, body, _headers, config: dict) -> tuple[bool, di
     return observed != expected, detail
 
 
+def _eval_json_path_regex(_status, body, _headers, config: dict) -> tuple[bool, dict]:
+    # Pathed regex match against a JSON string value. Missing path, non-string
+    # observed value, empty rendered pattern, or invalid regex all fail closed.
+    path = config["path"]
+    pattern = config["pattern"]
+    observed = _resolve_path(body, path)
+    detail: dict[str, Any] = {
+        "path": path,
+        "pattern": pattern,
+        "pattern_raw": config.get("pattern_raw", pattern),
+        "missing": observed is _MISSING,
+        "matched": False,
+        "observed_type": None,
+        "observed": None,
+    }
+    if observed is _MISSING:
+        return False, detail
+    detail["observed_type"] = _json_type_name(observed)
+    if not isinstance(observed, str):
+        detail["not_string"] = True
+        return False, detail
+    if not isinstance(pattern, str) or not pattern:
+        detail["empty_pattern"] = True
+        detail["observed"] = observed
+        return False, detail
+    try:
+        compiled = re.compile(pattern)
+    except re.error as exc:
+        detail["invalid_pattern"] = str(exc)
+        detail["observed"] = observed
+        return False, detail
+    detail["observed"] = observed
+    detail["matched"] = re.search(compiled, observed) is not None
+    return detail["matched"], detail
+
+
 _KINDS = {
     "status_eq": _eval_status_eq,
     "json_path_eq": _eval_json_path_eq,
@@ -409,6 +445,7 @@ _KINDS = {
     "json_path_not_contains": _eval_json_path_not_contains,
     "json_path_cmp": _eval_json_path_cmp,
     "json_path_neq": _eval_json_path_neq,
+    "json_path_regex": _eval_json_path_regex,
 }
 
 # Config fields rendered through {{VAR}} substitution at evaluation time,
@@ -418,6 +455,7 @@ _RENDERED_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
     "json_path_neq": ("expected",),
     "json_path_contains": ("needle",),
     "json_path_not_contains": ("needle",),
+    "json_path_regex": ("pattern",),
     "body_contains": ("needle",),
 }
 
@@ -716,7 +754,12 @@ def _redact_result_in_place(result: dict[str, Any], secret_values: set[str]) -> 
         result["transport_error"] = base + suffix
     for ev in result.get("evaluations", []):
         detail = ev.get("detail")
-        if ev.get("kind") in ("json_path_contains", "json_path_not_contains", "json_path_neq") and isinstance(detail, dict):
+        if ev.get("kind") in (
+            "json_path_contains",
+            "json_path_not_contains",
+            "json_path_neq",
+            "json_path_regex",
+        ) and isinstance(detail, dict):
             if isinstance(detail.get("observed"), str):
                 detail["observed"] = detail["observed"][:_BODY_EXCERPT_MAX_CHARS]
 

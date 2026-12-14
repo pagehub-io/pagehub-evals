@@ -366,6 +366,11 @@ function formatEvalDetail(ev: RunEvaluationResult): string {
     case 'json_path_neq':
       if (d.missing) return `${String(d.path)}: missing`;
       return `${String(d.path)}: expected != ${JSON.stringify(d.expected)}, got ${JSON.stringify(d.observed)}`;
+    case 'json_path_regex':
+      if (d.missing) return `${String(d.path)}: missing`;
+      if (d.not_string) return `${String(d.path)}: not a string (${String(d.observed_type)})`;
+      if (d.invalid_pattern) return `${String(d.path)}: invalid regex (${String(d.invalid_pattern)})`;
+      return `${String(d.path)} matches /${String(d.pattern)}/: ${String(d.matched)}`;
     case 'json_path_cmp':
       // `cmp` coerces both operands with float(), so a numeric string or bool
       // compares; only a non-coercible value is `uncomparable`.
