@@ -1,11 +1,8 @@
 # fixtures/
 
-Checked-in **fixture bundles** — self-contained declarative JSON files that
-*are* eval suites. Importing one brings a pagehub-evals instance to a known
-state idempotently; exporting a collection captures it back into source.
-This directory replaces imperative `platform/evals/seeds/`-style population
-for pagehub-evals itself (the platform layer still uses seeds for its own
-eval *coverage* — see `PLAN.md`).
+Each JSON file describes an evaluation suite. Import a bundle to recreate
+its named resources, or export a collection to keep it under version control.
+Start with [example.json](example.json).
 
 ## The bundle schema
 

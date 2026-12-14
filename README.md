@@ -1,39 +1,77 @@
 # pagehub-evals
 
-**Ground-truth gate for LLM coding harnesses** — with inspiration from Postman.
+Run a sequence of HTTP requests and grade the responses against checks stored
+in JSON. A collection defines the order, an environment supplies values such
+as the base URL, and a run records the evidence behind the verdict.
 
-LLM coding harnesses tend to lie ("I fixed it") and blame others ("must be flaky tests / network / your env"). Pagehub-evals records the agent's claim, runs an independent black-box check (HTTP request collections + assertions, with optional traffic-isolation evidence via twin routing), and emits a non-overrideable verdict.
+For example, [example.json](fixtures/example.json) expects HTTP 200 and a body
+containing `httpbin` from the first request. The second request **expects 418**.
+That response passes because it matches the check.
 
-> Status: **scaffolding only.** API stubs, deploy contract, and mobile shell are in place. The JTBD pivot (verdict-bearing runs, twin-zero-traffic evidence, harness-claim ingest) lands in a follow-up.
+## Try it offline
 
-## Repo shape
-
-```
-api/         FastAPI service (own Postgres, schema applied on boot)
-mobile/      Expo (React Native) — drawer + breadcrumbs + SupportWidget
-deploy/      Per-env runtime config consumed by pagehub-infra
-.github/     CI + tag-triggered deploy via pagehub-infra reusable workflows
-```
-
-## Local dev
+Use Python 3.11 in an activated virtual environment from the repository root.
+After installing dependencies, these checks need no account, database or
+external HTTP service.
 
 ```bash
-make up        # Postgres on :5533, API on :8002, Swagger at /docs
-make test
-make down
+python -m pip install -r requirements.txt
+python -c "from pathlib import Path; from api.fixtures.schemas import FixtureBundle; print(FixtureBundle.model_validate_json(Path('fixtures/example.json').read_bytes()).version)"
+python -m pytest -q api/tests/test_runs_engine.py -k verdict
 ```
 
-## Deploy
+The first check prints the fixture version, `1`. The tests exercise the
+[run engine](api/runs/engine.py) using synthetic results. A failed assertion
+yields `failed`. A transport error, an empty run or a run without evaluations
+yields `error`. All passing evaluations yield `passed`.
 
-Tag-triggered:
+## Start the HTTP service
+
+Use Docker Compose v2 on an isolated development machine. The supplied
+[Compose file](docker-compose.yml) uses public development credentials and
+publishes the API on port 8002 and PostgreSQL on 5533. Keep both ports
+private. Use a fresh database for experiments.
 
 ```bash
-git tag staging-2026-05-10 && git push --tags   # → pagehub-evals-staging.vercel.app
-git tag v0.1.0              && git push --tags  # → pagehub-evals-production.vercel.app
+docker compose up --build -d
+curl http://localhost:8002/health
 ```
 
-Both tags fan out through `pagehub-infra/.github/workflows/deploy-app.yml@v1` (Vercel API) and `deploy-cloudflare.yml@v1` (Expo web → Cloudflare Pages).
+Once the API is ready, open [the interactive API reference](http://localhost:8002/docs).
+Compose starts the API and PostgreSQL. Importing fixtures requires a user
+token from a compatible authentication service, which runs separately.
+The development configuration expects pagehub-auth on host port 8080.
 
-## Stack
+## Run a collection
 
-FastAPI + Pydantic, asyncpg, PostgreSQL via Supabase in prod/staging, Expo + TypeScript strict, Vercel + Cloudflare Pages, Modal for background jobs (none in v1).
+1. Read the [FixtureBundle v1 guide](fixtures/README.md). A bundle groups
+   environments, requests with evaluations, and ordered collections.
+   The example targets the public httpbin.org service. For a local test
+   double (twin), change `BASE_URL` to a reachable test service before import.
+   From Compose, use `host.docker.internal` to reach a server on the host.
+2. In the API reference, use a user bearer token and send the bundle as JSON
+   to `POST /v1/fixtures/import`. Reimporting replaces the evaluations of
+   matching requests. Use unique names to keep experiments separate.
+3. Send `POST /v1/runs` with the UUIDs of the imported collection and
+   environment as `collection_id` and `environment_id`. Optional `harness_id`
+   and `harness_claim` describe the caller and its claim. The engine computes
+   the verdict independently.
+4. Use the returned run ID with `GET /v1/runs/{run_id}` until the run finishes.
+   Inspect each request and its evaluations in the evidence. Stop local
+   services with `docker compose down` when finished.
+
+For UI checks, [pagehub-browser](https://github.com/pagehub-io/pagehub-browser)
+exposes Chromium actions as HTTP requests. Capture the session ID from
+`POST /v1/sessions`, reuse it for the actions and delete the session at the end.
+
+## Contributing
+
+**Database tests truncate tables.** Set `DATABASE_URL` to a disposable test
+database before running `python -m pytest -q api/tests`. Database-backed tests
+can skip when PostgreSQL is unreachable. Check the skip summary before
+claiming database coverage. Keep tokens, credentials and private response
+data out of fixture files.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
