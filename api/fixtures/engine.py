@@ -118,12 +118,12 @@ async def import_bundle(
     for req in bundle.requests:
         row = await conn.fetchrow(
             """
-            INSERT INTO requests (owner_user_id, name, method, url, headers, body, capture, timeout_ms)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8)
+            INSERT INTO requests (owner_user_id, name, method, url, headers, body, capture, timeout_ms, poll_until)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9::jsonb)
             ON CONFLICT (owner_user_id, name) DO UPDATE
               SET method = EXCLUDED.method, url = EXCLUDED.url, headers = EXCLUDED.headers,
                   body = EXCLUDED.body, capture = EXCLUDED.capture,
-                  timeout_ms = EXCLUDED.timeout_ms, updated_at = now()
+                  timeout_ms = EXCLUDED.timeout_ms, poll_until = EXCLUDED.poll_until, updated_at = now()
             RETURNING id, updated_at, (xmax = 0) AS inserted
             """,
             actor_id,
@@ -134,6 +134,9 @@ async def import_bundle(
             json.dumps(req.body) if req.body is not None else None,
             json.dumps(req.capture),
             req.timeout_ms,
+            json.dumps(req.poll_until.model_dump(mode="json", exclude_none=True))
+            if req.poll_until is not None
+            else None,
         )
         rid = row["id"]
         ids["requests"][req.name] = FixtureRowRef(id=rid, updated_at=row["updated_at"])
@@ -221,7 +224,7 @@ async def build_export(conn, collection_id: UUID) -> FixtureBundle:
     items = await conn.fetch(
         """
         SELECT ci.position, r.id AS rid, r.name, r.method, r.url, r.headers, r.body, r.capture,
-               r.timeout_ms
+               r.timeout_ms, r.poll_until
         FROM collection_items ci
         JOIN requests r ON r.id = ci.request_id
         WHERE ci.collection_id = $1
@@ -253,6 +256,8 @@ async def build_export(conn, collection_id: UUID) -> FixtureBundle:
         # keep exporting byte-identically.
         if it["timeout_ms"] is not None:
             entry["timeout_ms"] = it["timeout_ms"]
+        if it["poll_until"] is not None:
+            entry["poll_until"] = _coerce_jsonb_dict(it["poll_until"])
         requests_out.append(entry)
         request_index[it["rid"]] = entry
 

@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS requests (
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS capture JSONB NOT NULL DEFAULT '{}'::jsonb;
 -- Per-request outbound timeout; NULL means the engine default.
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS timeout_ms INTEGER;
+-- Optional async polling config (poll_until); NULL means single-shot request.
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS poll_until JSONB;
 DO $$
 BEGIN
     IF NOT EXISTS (

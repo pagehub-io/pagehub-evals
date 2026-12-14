@@ -28,6 +28,7 @@ import json
 import logging
 import re
 import time
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -35,9 +36,11 @@ import httpx
 
 from api.config import get_settings
 from api.environments.substitution import load_substitution_map_with_secret_keys
+from api.requests.poll_until import PollUntilConfig
 from api.runs._attempt_errors import exception_chain, safe_target
 from api.runs._constants import RUN_BUDGET_SECONDS
 from api.runs._metrics import run_duration_seconds, run_request_count, runs_total
+from api.runs._polling import execute_poll_until
 from api.runs._redact import redact_secrets
 from api.runs._ssrf import is_blocked_host
 from api.runs.schemas import RunEvidence, RunRequestResult
@@ -697,10 +700,16 @@ def _redact_result_in_place(result: dict[str, Any], secret_values: set[str]) -> 
         for ev in result.get("evaluations", []):
             if isinstance(ev.get("detail"), dict):
                 ev["detail"] = redact_secrets(secret_values, ev["detail"])
+        if isinstance(result.get("poll"), dict) and "last_value" in result["poll"]:
+            result["poll"]["last_value"] = redact_secrets(
+                secret_values, result["poll"]["last_value"]
+            )
     # Bounds, per field: excerpt 1,000 chars (strings only), error string
     # 500 chars with any timeout suffix appended after the cut,
     # json_path_contains.observed 1,000 chars.
     result["response_body_excerpt"] = _truncate_body_excerpt(result["response_body_excerpt"])
+    if isinstance(result.get("poll"), dict) and isinstance(result["poll"].get("last_value"), str):
+        result["poll"]["last_value"] = result["poll"]["last_value"][:_BODY_EXCERPT_MAX_CHARS]
     suffix = result.pop("_error_suffix", "") or ""
     if result.get("transport_error") is not None:
         base = result["transport_error"][: max(0, _TRANSPORT_ERROR_MAX_CHARS - len(suffix))]
@@ -875,7 +884,8 @@ async def execute_run(run_id: UUID) -> None:
                         r.headers,
                         r.body,
                         r.capture,
-                        r.timeout_ms
+                        r.timeout_ms,
+                        r.poll_until
                     FROM collection_items ci
                     JOIN requests r ON r.id = ci.request_id
                     WHERE ci.collection_id = $1
@@ -957,47 +967,78 @@ async def execute_run(run_id: UUID) -> None:
                     "body": req_row["body"],
                     "timeout_ms": timeout_ms,
                 }
-                attempts = 0
-                attempt_errors: list[dict[str, Any]] = []
-                while True:
-                    attempts += 1
-                    result_dict, raw_response_body, transient, fired = await _execute_request(
-                        client,
-                        proxy_row,
-                        ev_rows_normalised,
-                        subs,
-                        settings.env,
-                        timeout_s,
-                        timeout_ms,
-                    )
-                    exc_chain = result_dict.pop("_exc_chain", None)
-                    if exc_chain is not None:
-                        # Every failed attempt is kept, not only the final one,
-                        # so a re-fired flake still shows its first error.
-                        attempt_errors.append({
-                            "attempt": attempts,
-                            "chain": exc_chain,
-                            "elapsed_ms": result_dict["latency_ms"],
-                            "target": safe_target(req_row["url"], plain_vars, secret_values),
-                        })
-                    passed_now = _result_passed(result_dict)
-                    retryable = (not passed_now) and (
-                        transient
-                        or (
-                            result_dict["transport_error"] is None
-                            and result_dict["response_status"] in _TRANSIENT_STATUSES
+                poll_raw = req_row.get("poll_until")
+                if isinstance(poll_raw, str):
+                    poll_raw = json.loads(poll_raw)
+                poll_cfg = PollUntilConfig.model_validate(poll_raw) if poll_raw is not None else None
+
+                if poll_cfg is not None:
+                    result_dict, raw_response_body, attempts, attempt_errors, fired = (
+                        await execute_poll_until(
+                            poll_cfg=poll_cfg,
+                            execute_once=partial(
+                                _execute_request,
+                                client,
+                                proxy_row,
+                                ev_rows_normalised,
+                                subs,
+                                settings.env,
+                                timeout_s,
+                                timeout_ms,
+                            ),
+                            resolve_path=_resolve_path,
+                            missing_sentinel=_MISSING,
+                            budget_exceeded=_budget_exceeded,
+                            transient_statuses=_TRANSIENT_STATUSES,
+                            transient_max_attempts=_TRANSIENT_MAX_ATTEMPTS,
+                            transient_base_delay_ms=_TRANSIENT_BASE_DELAY_MS,
+                            req_url=req_row["url"],
+                            plain_vars=plain_vars,
+                            secret_values=secret_values,
                         )
                     )
-                    if (
-                        retryable
-                        and attempts < _TRANSIENT_MAX_ATTEMPTS
-                        and not _budget_exceeded()
-                    ):
-                        await asyncio.sleep(
-                            _TRANSIENT_BASE_DELAY_MS / 1000.0 * (2 ** (attempts - 1))
+                else:
+                    attempts = 0
+                    attempt_errors = []
+                    while True:
+                        attempts += 1
+                        result_dict, raw_response_body, transient, fired = await _execute_request(
+                            client,
+                            proxy_row,
+                            ev_rows_normalised,
+                            subs,
+                            settings.env,
+                            timeout_s,
+                            timeout_ms,
                         )
-                        continue
-                    break
+                        exc_chain = result_dict.pop("_exc_chain", None)
+                        if exc_chain is not None:
+                            # Every failed attempt is kept, not only the final one,
+                            # so a re-fired flake still shows its first error.
+                            attempt_errors.append({
+                                "attempt": attempts,
+                                "chain": exc_chain,
+                                "elapsed_ms": result_dict["latency_ms"],
+                                "target": safe_target(req_row["url"], plain_vars, secret_values),
+                            })
+                        passed_now = _result_passed(result_dict)
+                        retryable = (not passed_now) and (
+                            transient
+                            or (
+                                result_dict["transport_error"] is None
+                                and result_dict["response_status"] in _TRANSIENT_STATUSES
+                            )
+                        )
+                        if (
+                            retryable
+                            and attempts < _TRANSIENT_MAX_ATTEMPTS
+                            and not _budget_exceeded()
+                        ):
+                            await asyncio.sleep(
+                                _TRANSIENT_BASE_DELAY_MS / 1000.0 * (2 ** (attempts - 1))
+                            )
+                            continue
+                        break
                 result_dict["attempts"] = attempts if fired else 0
                 result_dict["attempt_errors"] = attempt_errors
                 # Redact-then-bound pass over everything persisted.

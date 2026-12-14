@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictInt, field_validator
 
+from api.requests.poll_until import PollUntilConfig
 from api.shared.jsonpath import check_reserved_names, is_valid_json_path
 
 ALLOWED_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
@@ -45,6 +46,7 @@ class CreateRequestRequest(BaseModel):
     # None means the engine default. Bounded so a bundle cannot make every
     # request fail instantly by accident, nor hold a run open indefinitely.
     timeout_ms: StrictInt | None = Field(default=None, ge=TIMEOUT_MS_MIN, le=TIMEOUT_MS_MAX)
+    poll_until: PollUntilConfig | None = None
 
     @field_validator("capture")
     @classmethod
@@ -61,6 +63,7 @@ class UpdateRequestRequest(BaseModel):
     headers: dict[str, str] | None = None
     body: Any = None
     capture: dict[str, str] | None = None
+    poll_until: PollUntilConfig | None = None
 
     @field_validator("capture")
     @classmethod
@@ -79,6 +82,7 @@ class RequestResponse(BaseModel):
     body: Any
     capture: dict[str, str] = Field(default_factory=dict)
     timeout_ms: int | None = None
+    poll_until: PollUntilConfig | None = None
     created_at: datetime
     updated_at: datetime
 
