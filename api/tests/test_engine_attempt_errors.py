@@ -7,10 +7,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import errno
 import json
 import logging
 import socket
 import struct
+import sys
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 from unittest.mock import patch
@@ -74,7 +76,9 @@ async def _peer(first: Callable[[bytes, asyncio.StreamWriter], Any]) -> AsyncIte
 
 
 def _reset(_head: bytes, w: asyncio.StreamWriter) -> None:
-    w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    # Winsock uses two unsigned shorts for linger, POSIX uses two ints.
+    linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
+    w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
     w.transport.abort()
 
 
@@ -82,7 +86,7 @@ def _reset(_head: bytes, w: asyncio.StreamWriter) -> None:
 
 
 @pytest.mark.asyncio
-async def test_real_connection_reset_shows_errno_104_on_a_passed_run() -> None:
+async def test_real_connection_reset_shows_errno_on_a_passed_run() -> None:
     rid = uuid4()
     async with _peer(_reset) as port:
         item = _item(rid=rid, url=f"http://127.0.0.1:{port}/x")
@@ -93,12 +97,17 @@ async def test_real_connection_reset_shows_errno_104_on_a_passed_run() -> None:
     assert set(entry) == {"attempt", "chain", "elapsed_ms", "target"}
     assert entry["attempt"] == 1 and entry["target"] == f"http://127.0.0.1:{port}"
     assert isinstance(entry["elapsed_ms"], int) and entry["elapsed_ms"] >= 0
+    # Windows Proactor reports a reset during read as EOF. Both HTTP
+    # layers surface a protocol error and have no OS errno to preserve.
+    if sys.platform == "win32" and isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop):
+        assert entry["chain"] == [{"error_class": "RemoteProtocolError", "errno": None}] * 2
+        return
     assert entry["chain"][0] == {"error_class": "ReadError", "errno": None}
-    assert entry["chain"][-1] == {"error_class": "ConnectionResetError", "errno": 104}
+    assert entry["chain"][-1] == {"error_class": "ConnectionResetError", "errno": errno.ECONNRESET}
 
 
 @pytest.mark.asyncio
-async def test_real_refused_connect_shows_errno_111() -> None:
+async def test_real_refused_connect_shows_errno() -> None:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -106,8 +115,12 @@ async def test_real_refused_connect_shows_errno_111() -> None:
     item = _item(rid=rid, url=f"http://127.0.0.1:{port}/x")
     r = _evidence(await _run([item], [_eval(rid)], None, _TRANSIENT_BASE_DELAY_MS=1))["evidence"]["requests"][0]
     assert [a["attempt"] for a in r["attempt_errors"]] == [1, 2, 3, 4]
+    # Windows ConnectEx failures can map to EINVAL in the Python errno slot.
+    expected = errno.ECONNREFUSED
+    if sys.platform == "win32" and isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop):
+        expected = errno.EINVAL
     for a in r["attempt_errors"]:
-        assert {"error_class": "ConnectionRefusedError", "errno": 111} in a["chain"]
+        assert {"error_class": "ConnectionRefusedError", "errno": expected} in a["chain"]
 
 
 @pytest.mark.asyncio
@@ -284,7 +297,7 @@ async def test_exception_text_notes_and_chain_text_never_kept(
         e = cls("CANARYmessage")
         e.add_note("CANARYnote")
         inner = made_up("CANARYinner")
-        inner.__context__ = OSError(104, "CANARYstrerror", "CANARYfile")
+        inner.__context__ = OSError(errno.ECONNRESET, "CANARYstrerror", "CANARYfile")
         e.__cause__ = inner
         steps.append(e)
     conn = await _run([_item(rid=rid)], [_eval(rid)], _Script(steps + [(200, {})]), _TRANSIENT_BASE_DELAY_MS=1)
@@ -292,7 +305,7 @@ async def test_exception_text_notes_and_chain_text_never_kept(
     r = ev["evidence"]["requests"][0]
     assert ev["status"] == "passed" and len(r["attempt_errors"]) == 3
     for a in r["attempt_errors"]:
-        assert a["chain"][-1] == {"error_class": "ConnectionResetError", "errno": 104}
+        assert a["chain"][-1] == {"error_class": "ConnectionResetError", "errno": errno.ECONNRESET}
     _assert_clean(json.dumps(ev["evidence"]))
     _assert_clean(caplog.text)
     out, err = capsys.readouterr()

@@ -39,7 +39,7 @@ def test_chain_follows_cause_and_carries_errno() -> None:
     assert exception_chain(e) == [
         {"error_class": "ReadError", "errno": None},
         {"error_class": "ReadError", "errno": None},
-        {"error_class": "ConnectionResetError", "errno": 104},
+        {"error_class": "ConnectionResetError", "errno": errno.ECONNRESET},
     ]
 
 
@@ -52,7 +52,7 @@ def test_chain_follows_context_even_when_suppressed() -> None:
     except httpx.ReadError as e:
         got = exception_chain(e)
     assert [(x["error_class"], x["errno"]) for x in got] == [
-        ("ReadError", None), ("ConnectionResetError", 104),
+        ("ReadError", None), ("ConnectionResetError", errno.ECONNRESET),
     ]
 
 
@@ -73,7 +73,7 @@ def test_chain_follows_a_falsy_cause() -> None:
             return False
 
     got = exception_chain(_raised(httpx.ReadError(""), Falsy(errno.ECONNRESET, "x")))
-    assert [x["errno"] for x in got] == [None, 104]
+    assert [x["errno"] for x in got] == [None, errno.ECONNRESET]
 
 
 def test_chain_descends_exception_groups() -> None:
@@ -84,7 +84,7 @@ def test_chain_descends_exception_groups() -> None:
     got = exception_chain(_raised(httpx.ConnectError(C), group))
     assert [(x["error_class"], x["errno"]) for x in got] == [
         ("ConnectError", None), ("ExceptionGroup", None),
-        ("ConnectionRefusedError", 111), ("OSError", 113),
+        ("ConnectionRefusedError", errno.ECONNREFUSED), ("OSError", errno.EHOSTUNREACH),
     ]
 
 
@@ -144,7 +144,7 @@ def test_errno_only_known_ints_from_the_oserror_slot() -> None:
     class IntSub(int):
         pass
 
-    assert exception_chain(Sneaky(errno.ECONNRESET, "x"))[0]["errno"] == 104
+    assert exception_chain(Sneaky(errno.ECONNRESET, "x"))[0]["errno"] == errno.ECONNRESET
     assert exception_chain(Plain())[0]["errno"] is None
     for bad in (C, 4111111111111111, -99999, True, IntSub(104), None, 104.0):
         assert exception_chain(OSError(bad, "x"))[0]["errno"] is None, bad
