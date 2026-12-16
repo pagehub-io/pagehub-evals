@@ -1,0 +1,234 @@
+{
+  "collections": [
+    {
+      "description": "Natural-language decision cards (ideas inbox), owner customer-support automations, and the Sponsored Build application / owner-review flow.",
+      "items": [
+        "pagehub-nl-ideas-inbox",
+        "pagehub-nl-my-tickets",
+        "pagehub-nl-support-settings",
+        "pagehub-nl-support-tickets",
+        "pagehub-nl-sponsored-apply",
+        "pagehub-nl-sponsored-mine",
+        "pagehub-nl-decide-guarded"
+      ],
+      "name": "pagehub-e2e-nl-support-cards"
+    }
+  ],
+  "environments": [
+    {
+      "name": "pagehub-staging",
+      "secrets": {
+        "PAGEHUB_TOKEN": ""
+      },
+      "variables": {
+        "APP_ID": "",
+        "APP_SLUG": "",
+        "BASE_URL": "https://pagehub-staging.vercel.app"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.ideas"
+          },
+          "kind": "json_path_exists",
+          "name": "ideas-array"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-nl-ideas-inbox",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/ideas"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.tickets"
+          },
+          "kind": "json_path_exists",
+          "name": "tickets-array"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-nl-my-tickets",
+      "url": "{{BASE_URL}}/tickets"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "expected": "{{APP_SLUG}}",
+            "path": "$.app_slug"
+          },
+          "kind": "json_path_eq",
+          "name": "slug-matches"
+        },
+        {
+          "config": {
+            "path": "$.automation_mode"
+          },
+          "kind": "json_path_exists",
+          "name": "automation-mode"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-nl-support-settings",
+      "url": "{{BASE_URL}}/owner/apps/{{APP_SLUG}}/support/settings"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.tickets"
+          },
+          "kind": "json_path_exists",
+          "name": "tickets-array"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-nl-support-tickets",
+      "url": "{{BASE_URL}}/owner/apps/{{APP_SLUG}}/support/tickets?limit=5"
+    },
+    {
+      "body": {
+        "app_name": "Eval Gate Community Garden",
+        "idea_summary": "A shared planner for neighbourhood garden plots.",
+        "key_workflows": "Book a plot, log a harvest, swap seeds.",
+        "social_or_site_url": null,
+        "target_users": "Volunteer gardeners"
+      },
+      "capture": {
+        "SPONSORED_ID": "$.id"
+      },
+      "evaluations": [
+        {
+          "config": {
+            "path": "$.id"
+          },
+          "kind": "json_path_exists",
+          "name": "created"
+        },
+        {
+          "config": {
+            "path": "$.status_label"
+          },
+          "kind": "json_path_exists",
+          "name": "plain-status-label"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-nl-sponsored-apply",
+      "url": "{{BASE_URL}}/api/v1/sponsored-builds/applications"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "needle": "{{SPONSORED_ID}}"
+          },
+          "kind": "body_contains",
+          "name": "contains-new-application"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-nl-sponsored-mine",
+      "url": "{{BASE_URL}}/api/v1/sponsored-builds/applications/mine"
+    },
+    {
+      "body": {
+        "note": null,
+        "option_id": "approve"
+      },
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "path": "$.detail"
+          },
+          "kind": "json_path_exists",
+          "name": "unknown-card-not-ok"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-nl-decide-guarded",
+      "url": "{{BASE_URL}}/factory/chat/cards/00000000-0000-0000-0000-000000000000/decide"
+    }
+  ],
+  "version": 1
+}

@@ -1,0 +1,326 @@
+{
+  "collections": [
+    {
+      "description": "Release view: plain-English feature-by-stage board, Factory Recommendation card, SVG-cursor demo video, per-stage QualityGates save/load, Run Quality Checks and one-tap promotion decision.",
+      "items": [
+        "pagehub-qc-load-gates",
+        "pagehub-qc-plain-english-board",
+        "pagehub-qc-save-gates",
+        "pagehub-qc-reload-gates",
+        "pagehub-qc-run-quality-checks",
+        "pagehub-qc-demo-videos",
+        "pagehub-qc-promotion-decision",
+        "pagehub-qc-promotion-policy"
+      ],
+      "name": "pagehub-e2e-qc-gates-release"
+    }
+  ],
+  "environments": [
+    {
+      "name": "pagehub-staging",
+      "secrets": {
+        "PAGEHUB_TOKEN": ""
+      },
+      "variables": {
+        "APP_ID": "",
+        "APP_SLUG": "",
+        "BASE_URL": "https://pagehub-staging.vercel.app"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": null,
+      "capture": {
+        "QG_REVISION": "$.revision"
+      },
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.revision"
+          },
+          "kind": "json_path_exists",
+          "name": "revision"
+        },
+        {
+          "config": {
+            "path": "$.stages.staging"
+          },
+          "kind": "json_path_exists",
+          "name": "staging-config"
+        },
+        {
+          "config": {
+            "path": "$.features_by_stage.stages"
+          },
+          "kind": "json_path_exists",
+          "name": "board-stages"
+        },
+        {
+          "config": {
+            "path": "$.factory_recommendation.verdict",
+            "pattern": "^(Recommended to Ship|Hold — Fix Needed|Needs Your Review)$"
+          },
+          "kind": "json_path_regex",
+          "name": "recommendation-verdict"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-qc-load-gates",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/quality-gates"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.features_by_stage.next_promotion_label",
+            "pattern": "^(In Preview|On Staging|Live on Web|Live on App Store / Play Store)$"
+          },
+          "kind": "json_path_regex",
+          "name": "next-label-plain-english"
+        },
+        {
+          "config": {
+            "path": "$.factory_recommendation.headline",
+            "pattern": "^(?!.*(?i)([A-Z][A-Z0-9]+-[0-9]+|\\b[0-9a-f]{7,40}\\b)).*$"
+          },
+          "kind": "json_path_regex",
+          "name": "headline-no-jira-or-sha"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-qc-plain-english-board",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/quality-gates"
+    },
+    {
+      "body": {
+        "expected_revision": "{{QG_REVISION}}",
+        "stages": {}
+      },
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.revision"
+          },
+          "kind": "json_path_exists",
+          "name": "revision-returned"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "PUT",
+      "name": "pagehub-qc-save-gates",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/quality-gates"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.revision"
+          },
+          "kind": "json_path_exists",
+          "name": "persisted-revision"
+        },
+        {
+          "config": {
+            "path": "$.stages.staging"
+          },
+          "kind": "json_path_exists",
+          "name": "staging-config-persisted"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-qc-reload-gates",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/quality-gates"
+    },
+    {
+      "body": {
+        "owner_signoff": false
+      },
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.run_id"
+          },
+          "kind": "json_path_exists",
+          "name": "run-id"
+        },
+        {
+          "config": {
+            "expected": "staging",
+            "path": "$.stage"
+          },
+          "kind": "json_path_eq",
+          "name": "stage-staging"
+        },
+        {
+          "config": {
+            "path": "$.svg_cursor_video_available"
+          },
+          "kind": "json_path_exists",
+          "name": "video-flag"
+        },
+        {
+          "config": {
+            "path": "$.factory_recommendation.verdict"
+          },
+          "kind": "json_path_exists",
+          "name": "recommendation"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-qc-run-quality-checks",
+      "timeout_ms": 60000,
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/promotions/staging/run-gates"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.videos"
+          },
+          "kind": "json_path_exists",
+          "name": "videos-array"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-qc-demo-videos",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/walkthrough-videos"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.stages[0].can_promote"
+          },
+          "kind": "json_path_exists",
+          "name": "can-promote-flag"
+        },
+        {
+          "config": {
+            "path": "$.policy.staging_to_preprod"
+          },
+          "kind": "json_path_exists",
+          "name": "policy"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-qc-promotion-decision",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/promotions"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.staging_to_preprod",
+            "pattern": "^[a-z_]+$"
+          },
+          "kind": "json_path_regex",
+          "name": "mode"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-qc-promotion-policy",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/promotion-policy"
+    }
+  ],
+  "version": 1
+}

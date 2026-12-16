@@ -1,0 +1,368 @@
+{
+  "collections": [
+    {
+      "description": "Public /health, unauthenticated guards (401, never data), and tenant isolation: the eval account must never read another tenant's app.",
+      "items": [
+        "pagehub-ah-health",
+        "pagehub-ah-root",
+        "pagehub-ah-me-guard",
+        "pagehub-ah-apps-guard",
+        "pagehub-ah-gates-guard",
+        "pagehub-ah-tickets-guard",
+        "pagehub-ah-admin-guard",
+        "pagehub-ah-bad-token",
+        "pagehub-ah-me",
+        "pagehub-ah-admin-forbidden",
+        "pagehub-ah-own-apps-only",
+        "pagehub-ah-foreign-app-hidden",
+        "pagehub-ah-foreign-gates-hidden"
+      ],
+      "name": "pagehub-e2e-auth-health"
+    }
+  ],
+  "environments": [
+    {
+      "name": "pagehub-staging",
+      "secrets": {
+        "PAGEHUB_TOKEN": ""
+      },
+      "variables": {
+        "APP_ID": "",
+        "APP_SLUG": "",
+        "BASE_URL": "https://pagehub-staging.vercel.app",
+        "FOREIGN_APP_ID": ""
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "expected": true,
+            "path": "$.ok"
+          },
+          "kind": "json_path_eq",
+          "name": "ok-true"
+        },
+        {
+          "config": {
+            "path": "$.sha",
+            "pattern": "^[0-9a-f]{7,40}$"
+          },
+          "kind": "json_path_regex",
+          "name": "sha-present"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-health",
+      "url": "{{BASE_URL}}/health"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "expected": "pagehub",
+            "path": "$.name"
+          },
+          "kind": "json_path_eq",
+          "name": "service-name"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-root",
+      "url": "{{BASE_URL}}/"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 401
+          },
+          "kind": "status_eq",
+          "name": "status-401"
+        },
+        {
+          "config": {
+            "path": "$.sub"
+          },
+          "kind": "json_path_not_exists",
+          "name": "no-sub"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-me-guard",
+      "url": "{{BASE_URL}}/me"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 401
+          },
+          "kind": "status_eq",
+          "name": "status-401"
+        },
+        {
+          "config": {
+            "path": "$.apps"
+          },
+          "kind": "json_path_not_exists",
+          "name": "no-apps"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-apps-guard",
+      "url": "{{BASE_URL}}/factory/apps"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 401
+          },
+          "kind": "status_eq",
+          "name": "status-401"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-gates-guard",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/quality-gates"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 401
+          },
+          "kind": "status_eq",
+          "name": "status-401"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-tickets-guard",
+      "url": "{{BASE_URL}}/tickets"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 401
+          },
+          "kind": "status_eq",
+          "name": "status-401"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-admin-guard",
+      "url": "{{BASE_URL}}/admin/tickets"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 401
+          },
+          "kind": "status_eq",
+          "name": "status-401"
+        },
+        {
+          "config": {
+            "needle": "invalid token"
+          },
+          "kind": "body_contains",
+          "name": "rejected"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer not-a-jwt"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-bad-token",
+      "url": "{{BASE_URL}}/me"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.app_slug"
+          },
+          "kind": "json_path_exists",
+          "name": "slug"
+        },
+        {
+          "config": {
+            "expected": false,
+            "path": "$.is_operator"
+          },
+          "kind": "json_path_eq",
+          "name": "not-operator"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-me",
+      "url": "{{BASE_URL}}/me"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 403
+          },
+          "kind": "status_eq",
+          "name": "status-403"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-admin-forbidden",
+      "url": "{{BASE_URL}}/admin/tickets"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "needle": "{{FOREIGN_APP_ID}}",
+            "path": ""
+          },
+          "kind": "json_path_not_contains",
+          "name": "no-foreign-app"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-own-apps-only",
+      "url": "{{BASE_URL}}/factory/apps"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 404
+          },
+          "kind": "status_eq",
+          "name": "status-404"
+        },
+        {
+          "config": {
+            "path": "$.id"
+          },
+          "kind": "json_path_not_exists",
+          "name": "no-leak"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-foreign-app-hidden",
+      "url": "{{BASE_URL}}/factory/apps/{{FOREIGN_APP_ID}}"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 404
+          },
+          "kind": "status_eq",
+          "name": "status-404"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-ah-foreign-gates-hidden",
+      "url": "{{BASE_URL}}/factory/apps/{{FOREIGN_APP_ID}}/quality-gates"
+    }
+  ],
+  "version": 1
+}
