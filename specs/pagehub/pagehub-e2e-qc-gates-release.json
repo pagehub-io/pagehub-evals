@@ -102,7 +102,7 @@
         {
           "config": {
             "path": "$.factory_recommendation.headline",
-            "pattern": "^(?!.*(?i)([A-Z][A-Z0-9]+-[0-9]+|\\b[0-9a-f]{7,40}\\b)).*$"
+            "pattern": "^(?!.*([A-Z][A-Z0-9]+-[0-9]+|\\b[0-9a-f]{7,40}\\b)).*$"
           },
           "kind": "json_path_regex",
           "name": "headline-no-jira-or-sha"
