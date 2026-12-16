@@ -199,3 +199,21 @@ the request's own captures; a leftover `{{X}}` is reported in the request's
 - Evidence is redacted before it is bounded: a secret straddling the
   1,000-character excerpt cut or the 500-character error-string cut is
   masked, and evaluation `detail` values are redacted too.
+
+## Red-before-green check (Eval-Driven Development)
+
+Before any feature code is written, check a new eval bundle against unmodified main:
+
+```bash
+python -m api.fixtures.verify_red --feature-bundle new.json \
+  --ratchet-bundle existing.json --base-url http://127.0.0.1:9000
+```
+
+It lints the bundle first. The lint errors are `EMPTY_EVALUATIONS`, `STATUS_ONLY_ASSERTIONS`,
+`MISSING_NEGATIVE_OR_EDGE_CASE` (pass `--no-require-negative` to make this a warning),
+`BRITTLE_SELECTOR` (checked only when `--contract-selectors` is given), `INVALID_JSONPATH`
+and `SCHEMA_INVALID`. Then it runs the ratchet bundles and the feature bundle and prints a
+JSON report (`verdict`, `bundle_sha256`, `lint_issues`, `ratchet_summary`, `feature_summary`,
+`duration_ms`). Exit codes: `VALID_RED` 0, `SPEC_INVALID` 2, `RATCHET_BROKEN` 3,
+`VACUOUS_PASS` 4, `INFRA_ERROR` 5, digest mismatch (`--expect-sha256`) 6, bad input 64.
+Pass `--lint-only` to get the lint result and the lock digest without sending any HTTP.
