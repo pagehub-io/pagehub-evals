@@ -1,0 +1,36 @@
+{
+  "gate": "pagehub-staging-pre-promote",
+  "pass_threshold": 1.0,
+  "required_variables": ["BASE_URL", "APP_ID", "APP_SLUG"],
+  "required_secrets": ["PAGEHUB_TOKEN"],
+  "base_urls": {
+    "staging": "https://pagehub-staging.vercel.app",
+    "preprod": "https://app.pagehub.io"
+  },
+  "collections": [
+    {
+      "file": "pagehub-e2e-chat-preview-iterate.json",
+      "collection": "pagehub-e2e-chat-preview-iterate",
+      "artifacts": [{"kind": "preview_iframe", "request": "pagehub-cpi-preview-live-iframe", "path": "$.preview_url"}]
+    },
+    {
+      "file": "pagehub-e2e-qc-gates-release.json",
+      "collection": "pagehub-e2e-qc-gates-release",
+      "artifacts": [
+        {"kind": "video", "request": "pagehub-qc-run-quality-checks", "path": "$.svg_cursor_video_url"},
+        {"kind": "video", "request": "pagehub-qc-demo-videos", "path": "$.videos"}
+      ]
+    },
+    {
+      "file": "pagehub-e2e-nl-support-cards.json",
+      "collection": "pagehub-e2e-nl-support-cards",
+      "artifacts": []
+    },
+    {
+      "file": "pagehub-e2e-auth-health.json",
+      "collection": "pagehub-e2e-auth-health",
+      "artifacts": [],
+      "extra_variables": ["FOREIGN_APP_ID"]
+    }
+  ]
+}

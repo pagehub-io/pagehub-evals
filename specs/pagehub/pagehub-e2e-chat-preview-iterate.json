@@ -1,0 +1,343 @@
+{
+  "collections": [
+    {
+      "description": "Chat-first app builder: prompt -> isolated Preview VM with a live iframe URL -> conversational iterate -> handoff to the release view. Targets {{BASE_URL}} (staging or preprod) with the seeded eval app {{APP_ID}}.",
+      "items": [
+        "pagehub-cpi-list-apps",
+        "pagehub-cpi-get-app",
+        "pagehub-cpi-chat-prompt",
+        "pagehub-cpi-preview-start",
+        "pagehub-cpi-preview-live-iframe",
+        "pagehub-cpi-iterate-followup",
+        "pagehub-cpi-preview-keepalive",
+        "pagehub-cpi-task-visible",
+        "pagehub-cpi-release-view",
+        "pagehub-cpi-preview-stop"
+      ],
+      "name": "pagehub-e2e-chat-preview-iterate"
+    }
+  ],
+  "environments": [
+    {
+      "name": "pagehub-staging",
+      "secrets": {
+        "PAGEHUB_TOKEN": ""
+      },
+      "variables": {
+        "APP_ID": "",
+        "APP_SLUG": "",
+        "BASE_URL": "https://pagehub-staging.vercel.app"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.apps"
+          },
+          "kind": "json_path_exists",
+          "name": "apps-array"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-cpi-list-apps",
+      "url": "{{BASE_URL}}/factory/apps"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "expected": "{{APP_ID}}",
+            "path": "$.id"
+          },
+          "kind": "json_path_eq",
+          "name": "app-id-matches"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-cpi-get-app",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}"
+    },
+    {
+      "body": {
+        "description": "Add a welcome headline to the home screen that greets the visitor by name.",
+        "kind": "feature",
+        "title": "Eval gate: add a friendly welcome headline"
+      },
+      "capture": {
+        "TASK_ID": "$.id"
+      },
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.id"
+          },
+          "kind": "json_path_exists",
+          "name": "task-id"
+        },
+        {
+          "config": {
+            "expected": "feature",
+            "path": "$.kind"
+          },
+          "kind": "json_path_eq",
+          "name": "task-kind"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-cpi-chat-prompt",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/tasks"
+    },
+    {
+      "body": {
+        "ttl_seconds": 600
+      },
+      "capture": {
+        "PREVIEW_SESSION_ID": "$.session_id"
+      },
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.session_id"
+          },
+          "kind": "json_path_exists",
+          "name": "session-id"
+        },
+        {
+          "config": {
+            "path": "$.vm_state",
+            "pattern": "^[a-z_]+$"
+          },
+          "kind": "json_path_regex",
+          "name": "vm-state-known"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-cpi-preview-start",
+      "timeout_ms": 60000,
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/preview-vm"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "expected": "{{PREVIEW_SESSION_ID}}",
+            "path": "$.session_id"
+          },
+          "kind": "json_path_eq",
+          "name": "same-session"
+        },
+        {
+          "config": {
+            "path": "$.preview_url",
+            "pattern": "^https://"
+          },
+          "kind": "json_path_regex",
+          "name": "iframe-url-https"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-cpi-preview-live-iframe",
+      "timeout_ms": 60000,
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/preview-vm/{{PREVIEW_SESSION_ID}}"
+    },
+    {
+      "body": {
+        "description": "Make the welcome headline larger and centre it.",
+        "kind": "feature",
+        "title": "Eval gate: iterate on the welcome headline"
+      },
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.id"
+          },
+          "kind": "json_path_exists",
+          "name": "task-id"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-cpi-iterate-followup",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/tasks"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-cpi-preview-keepalive",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/preview-vm/{{PREVIEW_SESSION_ID}}/keepalive"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "expected": "{{TASK_ID}}",
+            "path": "$.id"
+          },
+          "kind": "json_path_eq",
+          "name": "task-id-matches"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-cpi-task-visible",
+      "url": "{{BASE_URL}}/factory/tasks/{{TASK_ID}}"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        },
+        {
+          "config": {
+            "path": "$.current_stage",
+            "pattern": "^(preview_vm|staging|preprod|app_store)$"
+          },
+          "kind": "json_path_regex",
+          "name": "current-stage"
+        },
+        {
+          "config": {
+            "path": "$.stages[0].stage"
+          },
+          "kind": "json_path_exists",
+          "name": "stages-listed"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "GET",
+      "name": "pagehub-cpi-release-view",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/promotions"
+    },
+    {
+      "body": null,
+      "capture": {},
+      "evaluations": [
+        {
+          "config": {
+            "expected": 200
+          },
+          "kind": "status_eq",
+          "name": "status-200"
+        }
+      ],
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {{PAGEHUB_TOKEN}}"
+      },
+      "method": "POST",
+      "name": "pagehub-cpi-preview-stop",
+      "url": "{{BASE_URL}}/factory/apps/{{APP_ID}}/preview-vm/{{PREVIEW_SESSION_ID}}/stop"
+    }
+  ],
+  "version": 1
+}
